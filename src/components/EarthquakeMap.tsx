@@ -308,7 +308,7 @@ export default function EarthquakeMap() {
             <div className="eq-map-card">
               {mapView === 'google' ? (
                 <GoogleDisasterMap
-                  quakes={filtered}
+                  quakes={selected && !filtered.some((q) => q.id === selected.id) ? [selected, ...filtered] : filtered}
                   stateSummaries={stateSummaries}
                   selectedItem={selected ? { kind: 'quake', id: selected.id } : null}
                   selectedQuakeImpactRings={selectedImpact?.rings ?? []}
@@ -664,6 +664,12 @@ export default function EarthquakeMap() {
                           {notice}
                         </div>
                       ))}
+
+                      {selectedImpact.depthOmittedNotice && (
+                        <div className="eq-impact-omitted" data-testid="eq-depth-omitted">
+                          {selectedImpact.depthOmittedNotice}
+                        </div>
+                      )}
 
                       {selectedImpact.message && (
                         <div className="eq-impact-notice">{selectedImpact.message}</div>

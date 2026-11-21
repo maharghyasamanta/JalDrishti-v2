@@ -70,6 +70,21 @@ test('partial 800 km range check keeps valid inner rings and omits only outer be
   assert.ok(res.maxRenderedRadiusKm > 0 && res.maxRenderedRadiusKm <= 800);
 });
 
+test('deep earthquakes omit inner rings below surface threshold and explain why', () => {
+  const deepPartial = estimateEarthquakeImpact(5.0, 164, { inIndia: false });
+  assert.equal(deepPartial.status, 'evaluated');
+  assert.deepEqual(deepPartial.rings.map((r) => r.level), ['III']);
+  assert.equal(deepPartial.rings[0].radiusKm, 96.1);
+  assert.ok(deepPartial.depthOmittedNotice?.includes('Widely felt (V) and Felt (IV)'));
+  assert.ok(deepPartial.depthOmittedNotice?.includes('164 km'));
+
+  const deepAll = estimateEarthquakeImpact(4.6, 159, { inIndia: false });
+  assert.equal(deepAll.status, 'evaluated');
+  assert.equal(deepAll.rings.length, 0);
+  assert.equal(deepAll.depthOmittedNotice, null);
+  assert.ok(deepAll.message?.includes('159 km'));
+});
+
 test('outside-India earthquakes attach accuracy caveat note', () => {
   const res = estimateEarthquakeImpact(5.2, 10, { inIndia: false });
   assert.equal(res.outsideIndiaNote, OUTSIDE_INDIA_NOTE);

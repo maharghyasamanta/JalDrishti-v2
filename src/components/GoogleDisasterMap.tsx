@@ -130,11 +130,16 @@ function GoogleDisasterMapInner({
   const [anchorMarker, setAnchorMarker] = useState<google.maps.marker.AdvancedMarkerElement | null>(null);
 
   const activeSelection = selectedItem !== undefined ? selectedItem : internalSelected;
+  const activeSelectionKeyRef = useRef<string | null>(null);
+  activeSelectionKeyRef.current = activeSelection ? `${activeSelection.kind}:${activeSelection.id}` : null;
 
   const registerMarker = useCallback(
     (key: string, marker: google.maps.marker.AdvancedMarkerElement | null) => {
       if (marker) {
         markerInstancesRef.current[key] = marker;
+        if (activeSelectionKeyRef.current === key) {
+          setAnchorMarker(marker);
+        }
       } else {
         delete markerInstancesRef.current[key];
       }

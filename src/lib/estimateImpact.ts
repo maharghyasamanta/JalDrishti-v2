@@ -70,6 +70,7 @@ export interface EarthquakeImpactEstimate {
   rings: ImpactRingEstimate[];
   ringOutcomes: RingOutcome[];
   omittedNotices: string[];
+  depthOmittedNotice: string | null;
   maxRenderedRadiusKm: number;
   scaleLabel: string;
   methodLabel: string;
@@ -181,6 +182,7 @@ export function estimateEarthquakeImpact(
       rings: [],
       ringOutcomes: [],
       omittedNotices: [],
+      depthOmittedNotice: null,
       maxRenderedRadiusKm: 0,
       scaleLabel: INTENSITY_SCALE_LABEL,
       methodLabel: IMPACT_METHOD_LABEL,
@@ -197,6 +199,7 @@ export function estimateEarthquakeImpact(
       rings: [],
       ringOutcomes: [],
       omittedNotices: [],
+      depthOmittedNotice: null,
       maxRenderedRadiusKm: 0,
       scaleLabel: INTENSITY_SCALE_LABEL,
       methodLabel: IMPACT_METHOD_LABEL,
@@ -213,6 +216,7 @@ export function estimateEarthquakeImpact(
       rings: [],
       ringOutcomes: [],
       omittedNotices: [],
+      depthOmittedNotice: null,
       maxRenderedRadiusKm: 0,
       scaleLabel: INTENSITY_SCALE_LABEL,
       methodLabel: IMPACT_METHOD_LABEL,
@@ -243,12 +247,26 @@ export function estimateEarthquakeImpact(
   }
 
   const maxRenderedRadiusKm = rings.reduce((max, r) => Math.max(max, r.radiusKm), 0);
+  const safeDepth = Math.max(0, depthKm);
+  const peakSurfaceIntensity = evaluateSzeligaIntensity(magnitude, Math.max(safeDepth, MIN_HYPO_KM));
+  const belowThresholdLabels = ringOutcomes
+    .filter((o) => o.status === 'below_threshold' || (o.status === 'within_range' && o.radiusKm <= 0))
+    .map((o) => o.spec.label);
+
+  let depthOmittedNotice: string | null = null;
+  if (rings.length > 0 && belowThresholdLabels.length > 0) {
+    const joined =
+      belowThresholdLabels.length === 1
+        ? `${belowThresholdLabels[0]} ring not drawn`
+        : `${belowThresholdLabels.join(' and ')} rings not drawn`;
+    depthOmittedNotice = `${joined}: at ${safeDepth} km focal depth, estimated surface intensity at the epicenter is ${peakSurfaceIntensity.toFixed(1)}.`;
+  }
 
   let message: string | null = null;
   if (rings.length === 0 && omittedNotices.length > 0) {
     message = `All felt rings exceed the ${MAX_CALIBRATED_DISTANCE_KM} km calibrated range; no circles are shown.`;
   } else if (rings.length === 0) {
-    message = 'Focal depth is too deep for estimated surface shaking to reach MMI/EMS-98 III.';
+    message = `At ${safeDepth} km focal depth, estimated surface intensity at the epicenter is ${peakSurfaceIntensity.toFixed(1)} (below MMI/EMS-98 III); no felt rings are drawn.`;
   }
 
   return {
@@ -257,6 +275,7 @@ export function estimateEarthquakeImpact(
     rings,
     ringOutcomes,
     omittedNotices,
+    depthOmittedNotice,
     maxRenderedRadiusKm,
     scaleLabel: INTENSITY_SCALE_LABEL,
     methodLabel: IMPACT_METHOD_LABEL,
