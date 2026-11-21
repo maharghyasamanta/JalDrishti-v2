@@ -4,6 +4,7 @@ import {
   createAlertsService,
   RSS_URL,
   CAP_URL,
+  ACTIVE_ALERTS_URL,
   POLYGON_CONCURRENCY,
   POLYGON_MIN_INTERVAL_MS,
   POLYGON_MAX_PER_CYCLE,
@@ -49,6 +50,7 @@ function fakeUpstream() {
   const fetchText = async (url) => {
     calls.push(url);
     if (url === RSS_URL) { if (state.rssFails) throw new Error('boom'); return rss(state.ids); }
+    if (url === ACTIVE_ALERTS_URL) return '[]';
     const id = new URL(url).searchParams.get('identifier');
     if (state.capFails.has(id)) throw new Error('cap boom');
     const t = state.types[id];
@@ -200,6 +202,7 @@ test('polygon queue runs 1 in-flight, >=5s apart, oldest uncached round-robin ac
 
   const fetchText = async (url) => {
     if (url === RSS_URL) return rss(['COASTAL_NEW', 'INLAND_MID', 'INLAND_OLD']);
+    if (url === ACTIVE_ALERTS_URL) return '[]';
     if (url.startsWith(CAP_URL)) {
       return alertsById[new URL(url).searchParams.get('identifier')];
     }
@@ -247,6 +250,7 @@ test('restart / cold cache caps at 20 fetches per cycle and finishes remainder o
 
   const fetchText = async (url) => {
     if (url === RSS_URL) return rss(ids);
+    if (url === ACTIVE_ALERTS_URL) return '[]';
     if (url.startsWith(CAP_URL)) {
       const id = new URL(url).searchParams.get('identifier');
       const idx = Number(id.slice(1));
@@ -282,6 +286,7 @@ test('enforces 1 MB polygon limit and 10s timeout + 15m -> 30m -> 1h backoff res
 
   const fetchText = async (url) => {
     if (url === RSS_URL) return rss(['BIG', 'P1']);
+    if (url === ACTIVE_ALERTS_URL) return '[]';
     if (url.startsWith(CAP_URL)) {
       const id = new URL(url).searchParams.get('identifier');
       if (id === 'BIG') return polyCapXml({ id, sent: '2026-11-12T05:00:00Z', polygonUrls: [uBig] });
@@ -368,6 +373,7 @@ test('caches by Polygon URL, enforces 200-entry limit and binding 20 MB limit', 
   const svcShared = createAlertsService({
     fetchText: async (url) => {
       if (url === RSS_URL) return rss(['C1', 'C2']);
+      if (url === ACTIVE_ALERTS_URL) return '[]';
       if (url.startsWith(CAP_URL)) {
         const id = new URL(url).searchParams.get('identifier');
         return polyCapXml({ id, polygonUrls: [sharedUrl] });
@@ -390,6 +396,7 @@ test('caches by Polygon URL, enforces 200-entry limit and binding 20 MB limit', 
   const svcEntries = createAlertsService({
     fetchText: async (url) => {
       if (url === RSS_URL) return rss(currentIds);
+      if (url === ACTIVE_ALERTS_URL) return '[]';
       if (url.startsWith(CAP_URL)) {
         const id = new URL(url).searchParams.get('identifier');
         const idx = Number(id.slice(1));
@@ -419,6 +426,7 @@ test('caches by Polygon URL, enforces 200-entry limit and binding 20 MB limit', 
   const svcBytes = createAlertsService({
     fetchText: async (url) => {
       if (url === RSS_URL) return rss(ids23);
+      if (url === ACTIVE_ALERTS_URL) return '[]';
       if (url.startsWith(CAP_URL)) {
         const id = new URL(url).searchParams.get('identifier');
         const idx = Number(id.slice(1));
@@ -455,6 +463,7 @@ test('evicts expired alert polygons and keeps last good copy when refresh fails'
         if (failRss) throw new Error('RSS outage');
         return rss(['KEEP', 'EXPIRE']);
       }
+      if (url === ACTIVE_ALERTS_URL) return '[]';
       if (url.startsWith(CAP_URL)) {
         const id = new URL(url).searchParams.get('identifier');
         const expires = id === 'KEEP' ? '2026-11-12T20:00:00Z' : '2026-11-12T12:00:00Z';
@@ -486,4 +495,75 @@ test('evicts expired alert polygons and keeps last good copy when refresh fails'
   assert.equal(svc._polygonState().entries, 1);
   assert.equal(svc.getPayload().alerts.find((a) => a.id === 'KEEP').shapes.length, 1);
 });
+
+test('ACTIVE_ALERTS_URL merges active multi-day alerts (e.g. Gujarat) that aged out of the 100-item RSS feed', async () => {
+  let clock = NOW;
+  let activeIndexFails = false;
+  const polyUrl = 'https://sachet.ndma.gov.in/cap_public_website/FetchPolygonXMLFile?identifier=1795084881697020';
+  const capCalls = [];
+
+  const svc = createAlertsService({
+    fetchText: async (url) => {
+      if (url === RSS_URL) return rss(['RSS_ONLY']);
+      if (url === ACTIVE_ALERTS_URL) {
+        if (activeIndexFails) {
+          const err = new Error('HTTP 502 Bad Gateway');
+          err.status = 502;
+          throw err;
+        }
+        return JSON.stringify([
+          { identifier: 'RSS_ONLY', disaster_type: 'Flood', effective_start_time: 'Thu Nov 12 12:00:00 IST 2026' },
+          { identifier: 1795084881697020, disaster_type: 'Pre Fire', effective_start_time: 'Thu Nov 12 06:00:00 IST 2026' },
+        ]);
+      }
+      if (url.startsWith(CAP_URL)) {
+        const id = new URL(url).searchParams.get('identifier');
+        capCalls.push(id);
+        if (id === '1795084881697020') {
+          return polyCapXml({
+            id: 'IN-1795084881697020_103',
+            sent: '2026-11-12T01:00:00Z',
+            expires: '2026-11-19T10:36:00Z',
+            event: 'Pre Fire Alert',
+            areaDesc: 'Gujarat',
+            polygonUrls: [polyUrl],
+          });
+        }
+        return capXml(id);
+      }
+      if (url === polyUrl) {
+        return `<alert><identifier>1795084881697020</identifier><polygon>21.13,72.65 21.10,72.63 21.12,72.61 21.13,72.65</polygon></alert>`;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+    districtIndex: { ...index, gujarat: ['Gujarat'] },
+    now: () => clock,
+    sleep: async (ms) => { clock += ms; },
+    polygonMinIntervalMs: 0,
+  });
+
+  await svc.refresh();
+
+  // Deduplicates RSS_ONLY and fetches Gujarat alert outside RSS window once
+  assert.deepEqual(capCalls.sort(), ['1795084881697020', 'RSS_ONLY']);
+  const payload = svc.getPayload();
+  assert.equal(payload.upstreamOk, true);
+  const gujarat = payload.alerts.find((a) => a.states.includes('Gujarat'));
+  assert.ok(gujarat, 'Gujarat alert should be included');
+  assert.equal(gujarat.event, 'Pre Fire Alert');
+  assert.equal(gujarat.shapes.length, 1);
+
+  // Transient FetchAllAlertDetails failure does not drop unexpired Gujarat alert
+  activeIndexFails = true;
+  await svc.refresh();
+  const payloadDuringOutage = svc.getPayload();
+  assert.equal(payloadDuringOutage.upstreamOk, true);
+  assert.ok(payloadDuringOutage.alerts.some((a) => a.states.includes('Gujarat')));
+
+  // Once Gujarat alert expires and index is still failing, it is pruned cleanly
+  clock = Date.parse('2026-11-20T00:00:00Z');
+  await svc.refresh();
+  assert.equal(svc.getPayload().alerts.some((a) => a.states.includes('Gujarat')), false);
+});
+
 

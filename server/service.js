@@ -8,6 +8,7 @@ import { stateAtPoint, nearestStateWithin } from './geo.js';
 
 export const RSS_URL = 'https://sachet.ndma.gov.in/cap_public_website/rss/rss_india.xml';
 export const CAP_URL = 'https://sachet.ndma.gov.in/cap_public_website/FetchXMLFile';
+export const ACTIVE_ALERTS_URL = 'https://sachet.ndma.gov.in/cap_public_website/FetchAllAlertDetails';
 export const REFRESH_MS = 10 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 15_000;
 export const CONCURRENCY = 12;
@@ -30,7 +31,7 @@ const MAX_BYTES = 10 * 1024 * 1024;
 
 export async function httpFetchText(url, { timeoutMs = REQUEST_TIMEOUT_MS, maxBytes = MAX_BYTES } = {}) {
   const res = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT, Accept: 'application/xml, text/xml;q=0.9, */*;q=0.5' },
+    headers: { 'User-Agent': USER_AGENT, Accept: 'application/json, application/xml, text/xml;q=0.9, */*;q=0.5' },
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
@@ -52,6 +53,37 @@ export async function httpFetchText(url, { timeoutMs = REQUEST_TIMEOUT_MS, maxBy
     throw err;
   }
   return text;
+}
+
+export function parseActiveAlertsIndex(rawText) {
+  if (typeof rawText !== 'string') return null;
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith('[')) return null;
+  let list;
+  try {
+    list = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list)) return null;
+
+  const items = [];
+  const seen = new Set();
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rawId = entry.identifier;
+    if (typeof rawId !== 'string' && typeof rawId !== 'number') continue;
+    const guid = String(rawId).trim();
+    if (!guid || !/^[A-Za-z0-9_-]+$/.test(guid) || seen.has(guid)) continue;
+    seen.add(guid);
+    items.push({
+      guid,
+      pubDate: typeof entry.effective_start_time === 'string' ? entry.effective_start_time.trim() : undefined,
+      title: typeof entry.disaster_type === 'string' ? entry.disaster_type.trim() : undefined,
+      link: `${CAP_URL}?identifier=${encodeURIComponent(guid)}`,
+    });
+  }
+  return items;
 }
 
 export async function mapLimit(items, limit, fn) {
@@ -369,8 +401,42 @@ export function createAlertsService({
       return;
     }
     items = items.filter((i) => i.guid);
+    const seenGuids = new Set(items.map((i) => i.guid));
+
+    let activeIndexOk = false;
+    try {
+      const activeRaw = await fetchText(ACTIVE_ALERTS_URL);
+      const activeItems = parseActiveAlertsIndex(activeRaw);
+      if (activeItems !== null) {
+        activeIndexOk = true;
+        let mergedCount = 0;
+        for (const act of activeItems) {
+          if (!seenGuids.has(act.guid)) {
+            seenGuids.add(act.guid);
+            items.push(act);
+            mergedCount += 1;
+          }
+        }
+        if (mergedCount > 0) {
+          log(`Merged ${mergedCount} active alert(s) outside RSS 100-item window`);
+        }
+      }
+    } catch (e) {
+      log('Active alert index fetch skipped:', e.message);
+    }
+
     const wanted = new Set(items.map((i) => i.guid));
-    for (const k of capCache.keys()) if (!wanted.has(k)) capCache.delete(k);
+    if (activeIndexOk) {
+      for (const k of capCache.keys()) if (!wanted.has(k)) capCache.delete(k);
+    } else {
+      for (const [k, msg] of capCache.entries()) {
+        if (wanted.has(k)) continue;
+        const exp = effectiveExpiry(msg);
+        if (exp !== null && exp < cycleNow) {
+          capCache.delete(k);
+        }
+      }
+    }
 
     const fresh = items.filter((i) => !capCache.has(i.guid));
     let failed = 0;
@@ -393,6 +459,13 @@ export function createAlertsService({
     }
 
     const currentMessages = items.map((i) => capCache.get(i.guid)).filter(Boolean);
+    if (!activeIndexOk) {
+      for (const [k, msg] of capCache.entries()) {
+        if (!wanted.has(k)) {
+          currentMessages.push(msg);
+        }
+      }
+    }
     lastGood = { generatedAt: new Date(now()).toISOString(), messages: currentMessages };
     lastMissing = failed;
     lastRefreshOk = failed === 0;
