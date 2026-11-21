@@ -147,6 +147,8 @@ function placementLabel(p: AlertPlacement, states: string[]): string | null {
       return 'Placed from alert polygon';
     case 'polygon-coast':
       return stateText ? `Nearest coast: ${stateText}` : 'Nearest coast zone';
+    case 'region':
+      return 'Surrounding region / Indian Ocean';
     case 'geocode':
       return stateText ? `Approximate: from state code (${stateText})` : 'Approximate: from state code';
     case 'sender':
@@ -316,10 +318,43 @@ export default function LiveAlertsMap() {
   const mainland = useMemo(() => features.filter((f) => !ISLAND_NAMES.includes(f.properties.st_nm)), [features]);
   const islands = useMemo(() => features.filter((f) => ISLAND_NAMES.includes(f.properties.st_nm)), [features]);
 
-  const projection = useMemo<GeoProjection>(
-    () => geoMercator().fitExtent([[32, 46], [VIEW_W - 32, VIEW_H - 140]], { type: 'FeatureCollection', features: mainland }),
-    [mainland],
-  );
+  const shownShapeCoords = useMemo(() => {
+    const coords: [number, number][] = [];
+    for (const a of shownAlerts) {
+      for (const sh of a.shapes) {
+        if (sh.kind === 'polygon') {
+          for (const [lat, lon] of sh.coords) coords.push([lon, lat]);
+        } else {
+          coords.push([sh.lon, sh.lat]);
+        }
+      }
+    }
+    return coords;
+  }, [shownAlerts]);
+
+  const projection = useMemo<GeoProjection>(() => {
+    // Frame India alongside surrounding seas & northern Indian Ocean, expanding if offshore/ocean alerts sit further out.
+    const regionalBoundsPoints: [number, number][] = [
+      [65.5, 5.5],
+      [98.5, 37.2],
+      ...shownShapeCoords,
+    ];
+    const fitFeatures = [
+      ...mainland,
+      {
+        type: 'Feature' as const,
+        properties: {},
+        geometry: {
+          type: 'MultiPoint' as const,
+          coordinates: regionalBoundsPoints,
+        },
+      },
+    ];
+    return geoMercator().fitExtent([[32, 46], [VIEW_W - 32, VIEW_H - 140]], {
+      type: 'FeatureCollection',
+      features: fitFeatures as Feature[],
+    });
+  }, [mainland, shownShapeCoords]);
   const path = useMemo(() => geoPath(projection), [projection]);
 
   const insets = useMemo(() => islands.map((f) => {
@@ -439,10 +474,17 @@ export default function LiveAlertsMap() {
   };
 
   const sortedPlaced = useMemo(
-    () => shownAlerts.filter((a) => a.states.length > 0).sort(compareAlerts),
+    () => shownAlerts.filter((a) => !a.unresolved || a.shapes.length > 0).sort(compareAlerts),
     [shownAlerts],
   );
-  const sortedUnresolved = useMemo(() => shownAlerts.filter((a) => a.unresolved).sort(compareAlerts), [shownAlerts]);
+  const sortedUnresolved = useMemo(
+    () => shownAlerts.filter((a) => a.unresolved && a.shapes.length === 0).sort(compareAlerts),
+    [shownAlerts],
+  );
+  const regionalCount = useMemo(
+    () => shownAlerts.filter((a) => a.placement === 'region').length,
+    [shownAlerts],
+  );
   const listed = useMemo(
     () => (selectedState ? sortedPlaced.filter((a) => a.states.includes(selectedState)) : sortedPlaced),
     [sortedPlaced, selectedState],
@@ -620,7 +662,7 @@ export default function LiveAlertsMap() {
         <div className="section-head">
           <span className="eyebrow">Live Situational Awareness</span>
           <h2 className="section-title">Live Weather &amp; Hazard Alerts</h2>
-          <p className="section-sub">Active alerts for rain, floods, coastal waves, storm, heat, cold and more, issued through SACHET, NDMA's Integrated Alert System</p>
+          <p className="section-sub">Active alerts across India, surrounding regions, and the Indian Ocean (rain, floods, coastal waves, cyclones, storms, heat, cold and more), issued through SACHET, NDMA's Integrated Alert System</p>
         </div>
 
         <div className="live-toolbar">
@@ -816,16 +858,48 @@ export default function LiveAlertsMap() {
                         })}
                       </g>
 
-                      {/* Alert polygons and circles drawn ABOVE states (rendered even if no state matched) */}
+                      {/* Surrounding sea and ocean labels */}
+                      <g aria-hidden="true" style={{ pointerEvents: 'none' }}>
+                        {[
+                          { name: 'ARABIAN SEA', lon: 66.2, lat: 14.5 },
+                          { name: 'BAY OF BENGAL', lon: 88.2, lat: 13.8 },
+                          { name: 'INDIAN OCEAN', lon: 77.5, lat: 5.8 },
+                        ].map((sea) => {
+                          const pt = projection([sea.lon, sea.lat]);
+                          if (!pt || pt[0] < 30 || pt[0] > VIEW_W - 30 || pt[1] < 30 || pt[1] > VIEW_H - 30) return null;
+                          return (
+                            <text
+                              key={sea.name}
+                              x={pt[0]}
+                              y={pt[1]}
+                              textAnchor="middle"
+                              style={{
+                                fontSize: '10px',
+                                fontWeight: 600,
+                                letterSpacing: '0.12em',
+                                fill: '#5b7893',
+                                opacity: 0.72,
+                              }}
+                            >
+                              {sea.name}
+                            </text>
+                          );
+                        })}
+                      </g>
+
+                      {/* Alert polygons and circles drawn ABOVE states (rendered across India, surrounding region, and Indian Ocean) */}
                       <g>
                         {shapeAlerts.map((a) => {
                           const isSelected = selectedAlertId === a.id;
                           const proj = projectionForAlert(a);
                           const shapePath = geoPath(proj);
                           const color = a.hazard === 'coastal' ? MAP_THEME.coastalSwatch : SEVERITY_COLOR[a.severity];
+                          const hasMatchingStateFill = a.states.some((s) => Boolean(stateSummaries.get(s)?.landMax));
                           const strokeColor = isSelected
                             ? (a.hazard === 'coastal' ? '#084c53' : MAP_THEME.selected)
-                            : color;
+                            : hasMatchingStateFill
+                              ? 'rgba(27, 36, 48, 0.72)'
+                              : color;
                           return (
                             <g key={`shapes-${a.id}`} className={`lm-shape${isSelected ? ' selected' : ''}`}>
                               {a.shapes.map((sh, idx) => {
@@ -837,9 +911,9 @@ export default function LiveAlertsMap() {
                                       key={`poly-${a.id}-${idx}`}
                                       d={d}
                                       fill={color}
-                                      fillOpacity={isSelected ? 0.38 : 0.24}
+                                      fillOpacity={isSelected ? 0.44 : hasMatchingStateFill ? 0.34 : 0.28}
                                       stroke={strokeColor}
-                                      strokeWidth={isSelected ? 3 : 2}
+                                      strokeWidth={isSelected ? 3 : hasMatchingStateFill ? 1.6 : 2}
                                       vectorEffect="non-scaling-stroke"
                                       {...renderShapeAndBadgeHandlers(a)}
                                     />
@@ -855,9 +929,9 @@ export default function LiveAlertsMap() {
                                     cy={center[1]}
                                     r={r}
                                     fill={color}
-                                    fillOpacity={isSelected ? 0.38 : 0.24}
+                                    fillOpacity={isSelected ? 0.44 : hasMatchingStateFill ? 0.34 : 0.28}
                                     stroke={strokeColor}
-                                    strokeWidth={isSelected ? 3 : 2}
+                                    strokeWidth={isSelected ? 3 : hasMatchingStateFill ? 1.6 : 2}
                                     vectorEffect="non-scaling-stroke"
                                     {...renderShapeAndBadgeHandlers(a)}
                                   />
@@ -976,7 +1050,7 @@ export default function LiveAlertsMap() {
                 <div className="t2">
                   {status === 'loading' && !isDemoCoastal && 'Loading...'}
                   {status === 'error' && !isDemoCoastal && 'Alert data unavailable'}
-                  {hasAlertsVisible && `${shownAlerts.length} alerts · ${affected} states/UTs · ${sortedUnresolved.length} not matched to a state${updated ? ` · ${updated} IST` : ''}`}
+                  {hasAlertsVisible && `${shownAlerts.length} alerts · ${affected} states/UTs${regionalCount > 0 ? ` · ${regionalCount} offshore/regional` : ''}${sortedUnresolved.length > 0 ? ` · ${sortedUnresolved.length} not matched to a state` : ''}${updated ? ` · ${updated} IST` : ''}`}
                 </div>
               </div>
               {(selectedState || selectedAlertId) && (

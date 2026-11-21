@@ -237,3 +237,25 @@ test('real SACHET SDMA Alert with root <sender>, Polygon URL, and Telugu wave in
   assert.ok(!/[\u0C00-\u0C7F]/.test(JSON.stringify(alert)), 'no Telugu script in public alert');
 });
 
+test('Indian Ocean and surrounding region alerts keep shapes and get "region" placement (unresolved=false)', () => {
+  const oceanXml = wrapCap(`
+    <cap:event>Tsunami Watch</cap:event>
+    <cap:severity>Severe</cap:severity>
+    <cap:senderName>INCOIS</cap:senderName>
+    <cap:area>
+      <cap:areaDesc>Central Indian Ocean</cap:areaDesc>
+      <cap:polygon>-12.5,76.2 -12.0,77.1 -13.1,77.4 -12.5,76.2</cap:polygon>
+      <cap:circle>11.2,52.0 120</cap:circle>
+      <cap:circle>7.5,104.5 90</cap:circle>
+    </cap:area>
+  `);
+  const msg = parseCap(oceanXml);
+  assert.equal(msg.shapes.length, 3);
+  const alert = normalizeAlert(msg, {}, geo);
+  assert.equal(alert.placement, 'region');
+  assert.deepEqual(alert.states, []);
+  assert.equal(alert.unresolved, false);
+  assert.equal(alert.shapes.length, 3);
+});
+
+

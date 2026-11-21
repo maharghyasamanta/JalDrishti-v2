@@ -63,8 +63,8 @@ export interface HistoricalMarkerItem {
   color: string;
 }
 
-export const INDIA_CENTER: LatLngPoint = { lat: 22.3511148, lng: 78.6677428 };
-export const INDIA_DEFAULT_ZOOM = 4.7;
+export const INDIA_CENTER: LatLngPoint = { lat: 20.5, lng: 79.0 };
+export const INDIA_DEFAULT_ZOOM = 4.4;
 
 export function hasValidGoogleMapsKey(key: unknown): key is string {
   return typeof key === 'string' && key.trim().length > 0;

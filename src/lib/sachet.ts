@@ -4,7 +4,7 @@ export type AlertSeverity = 'Extreme' | 'Severe' | 'Moderate' | 'Minor' | 'Unkno
 
 export type HazardGroup = 'coastal' | 'water' | 'storm' | 'heat' | 'cold' | 'other';
 
-export type AlertPlacement = 'text' | 'polygon' | 'polygon-coast' | 'geocode' | 'sender' | 'none';
+export type AlertPlacement = 'text' | 'polygon' | 'polygon-coast' | 'region' | 'geocode' | 'sender' | 'none';
 
 export type AlertShape =
   | { kind: 'polygon'; coords: [number, number][] }
@@ -121,7 +121,7 @@ export interface SachetData {
 }
 
 const SEVERITIES = Object.keys(SEVERITY_RANK);
-const PLACEMENTS: readonly AlertPlacement[] = ['text', 'polygon', 'polygon-coast', 'geocode', 'sender', 'none'];
+const PLACEMENTS: readonly AlertPlacement[] = ['text', 'polygon', 'polygon-coast', 'region', 'geocode', 'sender', 'none'];
 const NON_LATIN_LETTER = /(?!\p{Script=Latin})\p{L}/u;
 const MAX_TEXT_LEN = 600;
 const MAX_SHAPES = 20;
@@ -152,8 +152,8 @@ function parseDate(s: unknown): Date | null {
   return Number.isNaN(t) ? null : new Date(t);
 }
 
-const inIndiaBounds = (lat: number, lon: number): boolean =>
-  Number.isFinite(lat) && Number.isFinite(lon) && lat >= 0 && lat <= 40 && lon >= 60 && lon <= 100;
+const inRegionBounds = (lat: number, lon: number): boolean =>
+  Number.isFinite(lat) && Number.isFinite(lon) && lat >= -45 && lat <= 45 && lon >= 30 && lon <= 120;
 
 const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -187,7 +187,7 @@ function sanitizeShapes(raw: unknown): AlertShape[] {
       const lat = typeof rec.lat === 'number' ? rec.lat : Number.NaN;
       const lon = typeof rec.lon === 'number' ? rec.lon : Number.NaN;
       const radiusKm = typeof rec.radiusKm === 'number' ? rec.radiusKm : Number.NaN;
-      if (!inIndiaBounds(lat, lon) || !Number.isFinite(radiusKm) || radiusKm < 0 || radiusKm > 2000) continue;
+      if (!inRegionBounds(lat, lon) || !Number.isFinite(radiusKm) || radiusKm < 0 || radiusKm > 2000) continue;
       out.push({ kind: 'circle', lat: round3(lat), lon: round3(lon), radiusKm: round2(radiusKm) });
       totalVertices += 1;
       continue;
@@ -200,7 +200,7 @@ function sanitizeShapes(raw: unknown): AlertShape[] {
         if (!Array.isArray(pair) || pair.length !== 2) { valid = false; break; }
         const lat = typeof pair[0] === 'number' ? pair[0] : Number.NaN;
         const lon = typeof pair[1] === 'number' ? pair[1] : Number.NaN;
-        if (!inIndiaBounds(lat, lon)) { valid = false; break; }
+        if (!inRegionBounds(lat, lon)) { valid = false; break; }
         const pt: [number, number] = [round3(lat), round3(lon)];
         const prev = pts[pts.length - 1];
         if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) pts.push(pt);

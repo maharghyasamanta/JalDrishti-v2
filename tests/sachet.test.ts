@@ -147,3 +147,48 @@ test('fetchEarthquakes retries HTTP 503 warmup responses and succeeds once ready
     globalThis.fetch = originalFetch;
   }
 });
+
+test('fetchSachetAlerts retains Indian Ocean and surrounding region shapes with region placement', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    jsonResponse({
+      generatedAt: '2026-11-21T12:00:00Z',
+      upstreamOk: true,
+      unresolvedCount: 0,
+      alerts: [
+        {
+          id: 'INCOIS-IO-1',
+          headline: 'Cyclone / Swell over Indian Ocean',
+          event: 'High Waves',
+          hazard: 'coastal',
+          severity: 'Severe',
+          description: 'Deep ocean swell in Central Indian Ocean.',
+          instruction: 'Mariners avoid sector.',
+          areaDesc: 'Central Indian Ocean',
+          states: [],
+          placement: 'region',
+          shapes: [
+            { kind: 'polygon', coords: [[-12.5, 76.2], [-12.0, 77.1], [-13.1, 77.4], [-12.5, 76.2]] },
+            { kind: 'circle', lat: 11.2, lon: 52.0, radiusKm: 120 },
+          ],
+          unresolved: false,
+          unresolvedAreas: [],
+          sender: 'INCOIS',
+          sent: '2026-11-21T10:00:00Z',
+          expires: '2026-11-22T10:00:00Z',
+          detailsInOriginal: false,
+          link: 'https://sachet.ndma.gov.in',
+        },
+      ],
+    }, 200)) as typeof fetch;
+
+  try {
+    const data = await fetchSachetAlerts(undefined, { maxWarmupRetries: 1, warmupDelayMs: 5 });
+    assert.equal(data.alerts.length, 1);
+    assert.equal(data.alerts[0]?.placement, 'region');
+    assert.equal(data.alerts[0]?.shapes.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

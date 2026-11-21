@@ -72,8 +72,8 @@ const MAX_SHAPES_PER_ALERT = 20;
 const MAX_ALERT_VERTICES = 1000;
 const COAST_DISTANCE_KM = 60;
 
-const inIndiaBounds = (lat, lon) =>
-  Number.isFinite(lat) && Number.isFinite(lon) && lat >= 0 && lat <= 40 && lon >= 60 && lon <= 100;
+const inRegionBounds = (lat, lon) =>
+  Number.isFinite(lat) && Number.isFinite(lon) && lat >= -45 && lat <= 45 && lon >= 30 && lon <= 120;
 
 const round3 = (n) => Math.round(n * 1000) / 1000;
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -103,7 +103,7 @@ function parsePolygonText(text) {
     if (comma.length !== 2) return null;
     const lat = Number(comma[0]);
     const lon = Number(comma[1]);
-    if (!inIndiaBounds(lat, lon)) return null;
+    if (!inRegionBounds(lat, lon)) return null;
     const pt = [round3(lat), round3(lon)];
     const prev = rawPts[rawPts.length - 1];
     if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) rawPts.push(pt);
@@ -131,7 +131,7 @@ function parseCircleText(text) {
   const lat = Number(m[1]);
   const lon = Number(m[2]);
   const radiusKm = Number(m[3]);
-  if (!inIndiaBounds(lat, lon)) return null;
+  if (!inRegionBounds(lat, lon)) return null;
   if (!Number.isFinite(radiusKm) || radiusKm < 0 || radiusKm > 2000) return null;
   return { kind: 'circle', lat: round3(lat), lon: round3(lon), radiusKm: round2(radiusKm) };
 }
@@ -465,6 +465,15 @@ export function placeAlert(msg, districtIndex, geo) {
         unresolved: false,
       };
     }
+  }
+
+  if (shapes.length > 0) {
+    return {
+      states: [],
+      placement: 'region',
+      unresolvedAreas: [],
+      unresolved: false,
+    };
   }
 
   return {
