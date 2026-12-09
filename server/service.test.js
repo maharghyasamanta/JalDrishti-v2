@@ -566,4 +566,29 @@ test('ACTIVE_ALERTS_URL merges active multi-day alerts (e.g. Gujarat) that aged 
   assert.equal(svc.getPayload().alerts.some((a) => a.states.includes('Gujarat')), false);
 });
 
+test('parses SACHET HTML-formatted RSS feed (unclosed void tags) while still rejecting HTML error pages', async () => {
+  const htmlFeed = `<html><head><META http-equiv="Content-Type" content="text/html; charset=UTF-8"><link href="feed.css" rel="stylesheet" type="text/css"></head><body><div id="logo"><a href="https://sachet.ndma.gov.in/cap_public_website/rss/rss_india.xml">All India: CAP Disaster Alert Feeds</a></div><div class="Snippet"><div class="titleWithLine">CAP Integrated Alert System Warning Updates</div><dl><dd><a href="https://sachet.ndma.gov.in/cap_public_website/FetchXMLFile?identifier=HTML1">Dense Fog likely over Pune</a></dd><dt><br><span class="comments">Thu, 12 Nov 2026 08:00:00 GMT</span></dt></dl></div></body></html>`;
+  const svc = createAlertsService({
+    fetchText: async (url) => {
+      if (url === RSS_URL) return htmlFeed;
+      if (url === ACTIVE_ALERTS_URL) return '[]';
+      if (url.startsWith(CAP_URL)) {
+        const id = new URL(url).searchParams.get('identifier');
+        return capXml(id);
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+    districtIndex: index,
+    now: () => NOW,
+  });
+
+  await svc.refresh();
+  const payload = svc.getPayload();
+  assert.ok(payload, 'payload should be populated from SACHET HTML feed');
+  assert.equal(payload.upstreamOk, true);
+  assert.equal(payload.alerts.length, 1);
+  assert.equal(payload.alerts[0].id, 'HTML1');
+});
+
+
 
